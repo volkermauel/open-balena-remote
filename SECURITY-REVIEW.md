@@ -45,6 +45,6 @@ HTTP integration against a stubbed CLI (`BALENA_BIN=/bin/echo`): 400s for malici
 inputs, 429 after limit, 404 for unknown endSession, error iframe on invalid proxy
 tokens, **RCE regression tests** asserting `; touch /tmp/marker` / `$(touch …)`
 payloads via `apiKey`/`port`/`username`/`container` never execute, and **SSRF
-regression tests** (F101) asserting an unauthenticated WS-upgrade with an
+regression tests** (SSRF) asserting an unauthenticated WS-upgrade with an
 attacker-supplied Origin/Host never causes an outbound TCP connection to that
 target.
