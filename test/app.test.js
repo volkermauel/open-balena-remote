@@ -261,7 +261,7 @@ test('proxy request with unknown path token does not leak a session and errors o
 });
 
 // ---------------------------------------------------------------------------
-// REGRESSION: ARTEX F101 — unauthenticated SSRF via WS-upgrade Origin/Host
+// REGRESSION: unauthenticated SSRF via WS-upgrade Origin/Host
 // ---------------------------------------------------------------------------
 // A raw websocket upgrade request bypasses the express middleware chain, so
 // req.protocol is undefined inside the proxy router. The old code fell back to
@@ -298,7 +298,7 @@ function rawWsUpgrade({ port, origin, host }) {
   });
 }
 
-test('REGRESSION F101: WS-upgrade with attacker Origin must not reach the Origin target', async () => {
+test('REGRESSION SSRF: WS-upgrade with attacker Origin must not reach the Origin target', async () => {
   // canary = simulated internal-only host; records every TCP connection
   let canaryHits = 0;
   const canary = http.createServer((req, res) => { res.end('canary'); });
@@ -319,7 +319,7 @@ test('REGRESSION F101: WS-upgrade with attacker Origin must not reach the Origin
   assert.ok(result.closed, 'client socket must be closed, not left hanging');
 });
 
-test('REGRESSION F101: WS-upgrade with attacker Host must not reach the Host target', async () => {
+test('REGRESSION SSRF: WS-upgrade with attacker Host must not reach the Host target', async () => {
   let canaryHits = 0;
   const canary = http.createServer((req, res) => { res.end('canary'); });
   canary.on('connection', () => { canaryHits++; });
@@ -339,7 +339,7 @@ test('REGRESSION F101: WS-upgrade with attacker Host must not reach the Host tar
   assert.ok(result.closed, 'client socket must be closed, not left hanging');
 });
 
-test('REGRESSION F101: WS-upgrade with neither Origin nor Host must not crash the server', async () => {
+test('REGRESSION SSRF: WS-upgrade with neither Origin nor Host must not crash the server', async () => {
   const result = await rawWsUpgrade({ port: TEST_PORT, origin: null, host: null });
   // server must still be alive and responding after the malformed upgrade
   const r = await get('/error.html');
