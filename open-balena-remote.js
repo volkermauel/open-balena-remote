@@ -336,15 +336,23 @@ const proxyMiddlewareConfig = {
       req.proxySession = { data: await getSessionData(req.rawHeaders) };
     }
     if (!req.proxySession.data) {
-      if (req.protocol) {
-        throw "Proxy called without a valid session";
-      } else {
-        // if no session, return origin or host header as default origin
-        const originIndex = [req.rawHeaders.indexOf("origin"), req.rawHeaders.indexOf("Origin")].find(i => i !== -1);
-        const hostIndex = [req.rawHeaders.indexOf("host"), req.rawHeaders.indexOf("Host")].find(i => i !== -1);
-        // if no origin or host header, return default origin to avoid unhandled exception
-        return req.rawHeaders[originIndex + 1] ?? `http://${req.rawHeaders[hostIndex + 1] ?? "no-origin.com"}`;       
-      }
+      // No valid session. Reject both plain HTTP and raw websocket upgrades.
+      // CRITICAL: never reflect attacker-supplied Origin/Host headers as the
+      // upstream target — that was an unauthenticated SSRF into the pod's
+      // network, letting an external attacker pivot to internal-only hosts
+      // (ARTEX finding F101, task 14). The previous code returned the Origin
+      // (or Host) header here for WS upgrades; http-proxy establishes the
+      // outbound TCP connection before onProxyReqWs fires, so the old
+      // "downgrade" mitigation in onProxyReqWs did not prevent it.
+      //
+      // Safe to throw for WS upgrades because http-proxy-middleware >= 2.0.12
+      // wraps prepareProxyRequest (which calls this router) in try/catch inside
+      // handleUpgrade — the error is emitted as a proxy 'error' event and the
+      // client socket is destroyed. On older HPM versions (< 2.0.12) a throw
+      // here would become an unhandled promise rejection and crash the process;
+      // package-lock.json pins >= 2.0.12 and the Docker image builds with
+      // `npm ci`, so the deployed version always has the guard.
+      throw "Proxy called without a valid session";
     }
     if (DEBUG) console.log("Proxy called with session data loaded:" + util.inspect(req.proxySession.data));
     var route = routes[req.proxySession.data.activeService].route;
