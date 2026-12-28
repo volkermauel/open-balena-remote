@@ -1,4 +1,4 @@
-FROM debian:bullseye AS build
+FROM debian:bookworm AS build
 
 # Build ttyd from source
 RUN apt-get update && apt-get install -y build-essential cmake git libjson-c-dev libwebsockets-dev && \
@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y build-essential cmake git libjson-c-dev
   make && \
   make install
 
-FROM debian:bullseye
+FROM debian:bookworm
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -52,8 +52,10 @@ RUN curl -sSL https://github.com/balena-io/balena-cli/releases/download/v$BALENA
 # easy-installs numpy/cffi from source and needs a C compiler this stage doesn't
 # have (upstream rot: worked when PyPI still served compatible prebuilt eggs).
 # The app only invokes the console script /usr/local/bin/websockify.
+# Bookworm enforces PEP 668 (externally-managed-environment); --break-system-packages
+# is safe here — this is a disposable container, not a user workstation.
 RUN apt-get update && apt-get install -y python3-pip && \
-  pip3 install --no-cache-dir websockify
+  pip3 install --no-cache-dir --break-system-packages websockify
 
 # Install novnc
 RUN mkdir -p /usr/share/novnc_root/novnc && \

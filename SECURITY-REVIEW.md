@@ -18,6 +18,7 @@ behind Traefik on the open-balena k8s stack. Reviewed the full request path:
 | 8 | **medium** | Tunnel/server start failures never detected (`waitPort` returns `{open}`, not boolean — timeout "succeeded") — latent upstream bug that masked broken sessions | Check `portOpen.open`; proper 502 + session cleanup. |
 | 9 | **low** | Secrets (`jwt`, `apiKey`, `privateKey`) travel in URLs (admin-UI design); could leak via Referrer headers | `Referrer-Policy: no-referrer` + `X-Content-Type-Options: nosniff` on all responses; `Cache-Control: no-store` on session pages. Residual: URLs still hit Traefik access logs — acceptable for a single-admin deployment; switch admin UI to POST/headers to eliminate. |
 | 10 | **low** | Error handler leaked status 200 on failures; no status codes | Proper 400/429/500/502 semantics; generic messages (no internals). |
+| 11 | **high** | **Unauthenticated SSRF via WS-upgrade Origin/Host fallback** (ARTEX F101, task 14, 2026-10): raw websocket upgrade requests bypass the express middleware chain, so `req.protocol` is undefined inside the proxy router. The router's no-session fallback returned the attacker-supplied `Origin` (or `Host`) header as the upstream target. http-proxy established the outbound TCP connection to the attacker-chosen `scheme://host:port` before `onProxyReqWs` fired, so the previous "downgrade" mitigation did not prevent the network-level connection. An unauthenticated external attacker could pivot from `remote.<hostname>` to internal-only hosts (verified externally: UniFi console at 45.142.183.229:443 reachable through the pod despite being unreachable directly from the internet) and relay responses back. | Router now throws `"Proxy called without a valid session"` for all unauthenticated requests (HTTP and WS upgrades), never reflecting attacker headers. Safe for WS upgrades because http-proxy-middleware >= 2.0.12 wraps the router call in try/catch inside `handleUpgrade` — the error is emitted as a proxy `error` event and the client socket is destroyed. (On HPM < 2.0.12 a throw would crash the process via unhandled rejection; `package-lock.json` pins >= 2.0.12 and the image builds with `npm ci`.) Regression tests assert a canary server never receives a TCP connection when its address is supplied via Origin or Host on an unauthenticated WS upgrade. |
 
 ## What is intentionally still true (design)
 
@@ -38,9 +39,12 @@ behind Traefik on the open-balena k8s stack. Reviewed the full request path:
 
 ## Test suite (`node --test test/`)
 
-19 tests: input validation (uuid/port/username/container/protocol/ttl), path-token
+22 tests: input validation (uuid/port/username/container/protocol/ttl), path-token
 regex & stripping, rate limiter windows, v4 session IDs + memorystore cookie shape,
 HTTP integration against a stubbed CLI (`BALENA_BIN=/bin/echo`): 400s for malicious
 inputs, 429 after limit, 404 for unknown endSession, error iframe on invalid proxy
-tokens, and **RCE regression tests** asserting `; touch /tmp/marker` / `$(touch …)`
-payloads via `apiKey`/`port`/`username`/`container` never execute.
+tokens, **RCE regression tests** asserting `; touch /tmp/marker` / `$(touch …)`
+payloads via `apiKey`/`port`/`username`/`container` never execute, and **SSRF
+regression tests** (F101) asserting an unauthenticated WS-upgrade with an
+attacker-supplied Origin/Host never causes an outbound TCP connection to that
+target.
