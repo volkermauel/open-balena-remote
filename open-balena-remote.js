@@ -340,7 +340,7 @@ const proxyMiddlewareConfig = {
       // CRITICAL: never reflect attacker-supplied Origin/Host headers as the
       // upstream target — that was an unauthenticated SSRF into the pod's
       // network, letting an external attacker pivot to internal-only hosts
-      // (ARTEX finding F101, task 14). The previous code returned the Origin
+      // (internal security audit finding). The previous code returned the Origin
       // (or Host) header here for WS upgrades; http-proxy establishes the
       // outbound TCP connection before onProxyReqWs fires, so the old
       // "downgrade" mitigation in onProxyReqWs did not prevent it.
