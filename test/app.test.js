@@ -120,6 +120,19 @@ test('rateLimitCheck enforces a per-key fixed window', () => {
   assert.ok(app.rateLimitCheck('10.9.9.10'));
 });
 
+test('rateLimitKey uses the proxy-resolved client IP (req.ip), not the X-Forwarded-For head', () => {
+  // With "trust proxy: 1" Express resolves req.ip to the entry the trusted reverse
+  // proxy appended (the rightmost X-Forwarded-For entry) — never the
+  // attacker-controlled leftmost entry. Direct connections fall back to the socket.
+  const req = {
+    ip: '203.0.113.7',
+    headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.7' },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  assert.equal(app.rateLimitKey(req), '203.0.113.7');
+  assert.equal(app.rateLimitKey({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }), '127.0.0.1');
+});
+
 // ---------------------------------------------------------------------------
 // Unit tests: sessions
 // ---------------------------------------------------------------------------
@@ -245,6 +258,24 @@ test('rate limiter kicks in after RATE_LIMIT_PER_MIN session requests', async ()
     results.push(r.status);
   }
   // first 5 allowed (400: missing creds), then throttled
+  assert.deepEqual(results.slice(0, 5), [400, 400, 400, 400, 400]);
+  assert.deepEqual(results.slice(5), [429, 429, 429]);
+});
+
+test('REGRESSION: rotating spoofed X-Forwarded-For heads share one rate-limit bucket', async () => {
+  // Simulate the production chain: the trusted reverse proxy appends the real client
+  // IP as the rightmost X-Forwarded-For entry; the attacker controls only the entries
+  // to its left. Rotating those must not buy fresh rate-limit buckets — every request
+  // counts against the same bucket keyed by the proxy-appended client IP.
+  const realClientIp = '203.0.113.7'; // constant entry appended by the trusted proxy
+  const results = [];
+  for (let i = 0; i < 8; i++) {
+    const r = await get('/?service=ssh&uuid=' + VALID_UUID, {
+      'x-forwarded-for': `198.51.100.${i + 1}, ${realClientIp}`,
+    });
+    results.push(r.status);
+  }
+  // limit is 5/min (see test.before): first 5 reach validation (400: missing creds), rest throttled
   assert.deepEqual(results.slice(0, 5), [400, 400, 400, 400, 400]);
   assert.deepEqual(results.slice(5), [429, 429, 429]);
 });

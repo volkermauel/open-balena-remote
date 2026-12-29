@@ -122,9 +122,10 @@ function validateSessionRequest(query) {
 // ---------------------------------------------------------------------------
 const rateBuckets = new Map(); // ip -> { windowStart, count }
 function rateLimitKey(req) {
-  const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0].trim();
-  return req.socket.remoteAddress || "unknown";
+  // Express resolves req.ip through the trusted proxy chain ("trust proxy: 1"):
+  // it is the entry the reverse proxy appended, not the attacker-controlled head
+  // of X-Forwarded-For. Fall back to the socket address for direct connections.
+  return req.ip || req.socket.remoteAddress || "unknown";
 }
 function rateLimitCheck(ip) {
   const now = Date.now();
