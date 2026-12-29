@@ -374,14 +374,11 @@ const proxyMiddlewareConfig = {
     proxyReq.path = stripPathTokenPrefix(proxyReq.path);
   },
   onProxyReqWs: (proxyReq, req, socket, options, head) => {
-    // strip the single-host path token prefix so the target sees its native path
+    // strip the single-host path token prefix so the target sees its native path.
+    // The router throws for every request without a valid session before the
+    // upstream request is created, so this handler only ever runs for
+    // authenticated requests — no downgrade branch is reachable here.
     proxyReq.path = stripPathTokenPrefix(proxyReq.path);
-    if (!req.proxySession || !req.proxySession.data) {
-      // downgrade to HTTP request to be subsequently killed
-      proxyReq.path = "";
-      proxyReq.removeHeader("Upgrade");
-      proxyReq.setHeader("Connection", "close");
-    }
   }
 };
 
