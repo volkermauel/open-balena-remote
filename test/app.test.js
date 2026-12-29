@@ -120,6 +120,19 @@ test('rateLimitCheck enforces a per-key fixed window', () => {
   assert.ok(app.rateLimitCheck('10.9.9.10'));
 });
 
+test('rateLimitKey uses the proxy-resolved client IP (req.ip), not the X-Forwarded-For head', () => {
+  // With "trust proxy: 1" Express resolves req.ip to the entry the trusted reverse
+  // proxy appended (the rightmost X-Forwarded-For entry) — never the
+  // attacker-controlled leftmost entry. Direct connections fall back to the socket.
+  const req = {
+    ip: '203.0.113.7',
+    headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.7' },
+    socket: { remoteAddress: '127.0.0.1' },
+  };
+  assert.equal(app.rateLimitKey(req), '203.0.113.7');
+  assert.equal(app.rateLimitKey({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }), '127.0.0.1');
+});
+
 // ---------------------------------------------------------------------------
 // Unit tests: sessions
 // ---------------------------------------------------------------------------
@@ -135,6 +148,32 @@ test('startSession creates an unpredictable (v4) session with proper cookie meta
 
 test('cleanupSession on unknown session does not throw', async () => {
   await app.cleanupSession.bind({ sessionID: '00000000-0000-4000-8000-000000000000' })();
+});
+
+// ---------------------------------------------------------------------------
+// Unit tests: getSessionData header parsing (websocket session resolution)
+// ---------------------------------------------------------------------------
+test('getSessionData returns null (never throws) when the Cookie header is missing', async () => {
+  // old code decoded rawHeaders[0] — a header NAME — when no Cookie header existed;
+  // a crafted name with malformed percent-encoding threw URIError
+  const rawHeaders = ['X%ZZ', '1', 'Host', '127.0.0.1:10000', 'Upgrade', 'websocket'];
+  assert.equal(await app.getSessionData(rawHeaders), null);
+});
+
+test('getSessionData returns null (never throws) on malformed percent-encoding in the Cookie value', async () => {
+  const rawHeaders = ['Host', '127.0.0.1:10000', 'Cookie', 'remote.10000=%ZZ'];
+  assert.equal(await app.getSessionData(rawHeaders), null);
+});
+
+test('getSessionData returns null (never throws) on empty rawHeaders', async () => {
+  assert.equal(await app.getSessionData([]), null);
+});
+
+test('getSessionData returns null when the Host header is missing or has no value', async () => {
+  // missing entirely
+  assert.equal(await app.getSessionData(['Cookie', 'remote.10000=abc', 'Upgrade', 'websocket']), null);
+  // present as a bare name with no value — old code read host = undefined and threw on host.includes()
+  assert.equal(await app.getSessionData(['Cookie', 'remote.10000=abc', 'Host']), null);
 });
 
 // ---------------------------------------------------------------------------
@@ -245,6 +284,24 @@ test('rate limiter kicks in after RATE_LIMIT_PER_MIN session requests', async ()
     results.push(r.status);
   }
   // first 5 allowed (400: missing creds), then throttled
+  assert.deepEqual(results.slice(0, 5), [400, 400, 400, 400, 400]);
+  assert.deepEqual(results.slice(5), [429, 429, 429]);
+});
+
+test('REGRESSION: rotating spoofed X-Forwarded-For heads share one rate-limit bucket', async () => {
+  // Simulate the production chain: the trusted reverse proxy appends the real client
+  // IP as the rightmost X-Forwarded-For entry; the attacker controls only the entries
+  // to its left. Rotating those must not buy fresh rate-limit buckets — every request
+  // counts against the same bucket keyed by the proxy-appended client IP.
+  const realClientIp = '203.0.113.7'; // constant entry appended by the trusted proxy
+  const results = [];
+  for (let i = 0; i < 8; i++) {
+    const r = await get('/?service=ssh&uuid=' + VALID_UUID, {
+      'x-forwarded-for': `198.51.100.${i + 1}, ${realClientIp}`,
+    });
+    results.push(r.status);
+  }
+  // limit is 5/min (see test.before): first 5 reach validation (400: missing creds), rest throttled
   assert.deepEqual(results.slice(0, 5), [400, 400, 400, 400, 400]);
   assert.deepEqual(results.slice(5), [429, 429, 429]);
 });

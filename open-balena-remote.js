@@ -122,9 +122,10 @@ function validateSessionRequest(query) {
 // ---------------------------------------------------------------------------
 const rateBuckets = new Map(); // ip -> { windowStart, count }
 function rateLimitKey(req) {
-  const fwd = req.headers["x-forwarded-for"];
-  if (typeof fwd === "string" && fwd.length > 0) return fwd.split(",")[0].trim();
-  return req.socket.remoteAddress || "unknown";
+  // Express resolves req.ip through the trusted proxy chain ("trust proxy: 1"):
+  // it is the entry the reverse proxy appended, not the attacker-controlled head
+  // of X-Forwarded-For. Fall back to the socket address for direct connections.
+  return req.ip || req.socket.remoteAddress || "unknown";
 }
 function rateLimitCheck(ip) {
   const now = Date.now();
@@ -373,14 +374,11 @@ const proxyMiddlewareConfig = {
     proxyReq.path = stripPathTokenPrefix(proxyReq.path);
   },
   onProxyReqWs: (proxyReq, req, socket, options, head) => {
-    // strip the single-host path token prefix so the target sees its native path
+    // strip the single-host path token prefix so the target sees its native path.
+    // The router throws for every request without a valid session before the
+    // upstream request is created, so this handler only ever runs for
+    // authenticated requests — no downgrade branch is reachable here.
     proxyReq.path = stripPathTokenPrefix(proxyReq.path);
-    if (!req.proxySession || !req.proxySession.data) {
-      // downgrade to HTTP request to be subsequently killed
-      proxyReq.path = "";
-      proxyReq.removeHeader("Upgrade");
-      proxyReq.setHeader("Connection", "close");
-    }
   }
 };
 
@@ -431,15 +429,27 @@ async function killPid(pid) {
 
 // Helper function to get session data from request headers (needed for websocket connections)
 async function getSessionData(reqHeaders) {
+  // rawHeaders is a flat [name, value, ...] list — guard every access: missing or
+  // malformed headers must resolve to "no session" (null), never an exception.
+  if (!Array.isArray(reqHeaders) || reqHeaders.length === 0) return null;
   var cookies = {};
   var cookieHeaderIdx = reqHeaders.indexOf("cookie") !== -1 ? reqHeaders.indexOf("cookie") : reqHeaders.indexOf("Cookie");
-  decodeURIComponent(reqHeaders[cookieHeaderIdx + 1]).split(';').forEach(function(cookie) {
+  if (cookieHeaderIdx === -1) return null; // no Cookie header — no session cookie to resolve
+  var cookieHeaderValue;
+  try {
+    cookieHeaderValue = decodeURIComponent(reqHeaders[cookieHeaderIdx + 1]);
+  } catch (err) {
+    return null; // malformed percent-encoding — treat as no valid cookie, not an exception
+  }
+  cookieHeaderValue.split(';').forEach(function(cookie) {
     var parts = cookie.match(/(.*?)=(.*)$/)
     if (parts) { cookies[ parts[1].trim() ] = (parts[2] || '').trim() };
   });
   // parse port from headers
   var hostHeaderIdx = reqHeaders.indexOf("host") !== -1 ? reqHeaders.indexOf("host") : reqHeaders.indexOf("Host");
+  if (hostHeaderIdx === -1) return null; // no Host header — cannot resolve a session
   var host = reqHeaders[hostHeaderIdx + 1];
+  if (typeof host !== "string") return null; // valueless Host entry
   var port = host.includes(":") ? host.split(":")[1] : PORT;
   // decrypt cookie being used by current server into session ID
   var sessionID = cookieParser.signedCookie(cookies[COOKIE_PREFIX + port], sessionParams.secret);
@@ -625,6 +635,7 @@ module.exports = {
   sessionStore,
   sessionStoreAll,
   sessionStoreGet,
+  getSessionData,
   cleanupSession,
   COOKIE_PREFIX,
 };
