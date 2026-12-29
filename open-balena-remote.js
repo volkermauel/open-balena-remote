@@ -432,15 +432,27 @@ async function killPid(pid) {
 
 // Helper function to get session data from request headers (needed for websocket connections)
 async function getSessionData(reqHeaders) {
+  // rawHeaders is a flat [name, value, ...] list — guard every access: missing or
+  // malformed headers must resolve to "no session" (null), never an exception.
+  if (!Array.isArray(reqHeaders) || reqHeaders.length === 0) return null;
   var cookies = {};
   var cookieHeaderIdx = reqHeaders.indexOf("cookie") !== -1 ? reqHeaders.indexOf("cookie") : reqHeaders.indexOf("Cookie");
-  decodeURIComponent(reqHeaders[cookieHeaderIdx + 1]).split(';').forEach(function(cookie) {
+  if (cookieHeaderIdx === -1) return null; // no Cookie header — no session cookie to resolve
+  var cookieHeaderValue;
+  try {
+    cookieHeaderValue = decodeURIComponent(reqHeaders[cookieHeaderIdx + 1]);
+  } catch (err) {
+    return null; // malformed percent-encoding — treat as no valid cookie, not an exception
+  }
+  cookieHeaderValue.split(';').forEach(function(cookie) {
     var parts = cookie.match(/(.*?)=(.*)$/)
     if (parts) { cookies[ parts[1].trim() ] = (parts[2] || '').trim() };
   });
   // parse port from headers
   var hostHeaderIdx = reqHeaders.indexOf("host") !== -1 ? reqHeaders.indexOf("host") : reqHeaders.indexOf("Host");
+  if (hostHeaderIdx === -1) return null; // no Host header — cannot resolve a session
   var host = reqHeaders[hostHeaderIdx + 1];
+  if (typeof host !== "string") return null; // valueless Host entry
   var port = host.includes(":") ? host.split(":")[1] : PORT;
   // decrypt cookie being used by current server into session ID
   var sessionID = cookieParser.signedCookie(cookies[COOKIE_PREFIX + port], sessionParams.secret);
@@ -626,6 +638,7 @@ module.exports = {
   sessionStore,
   sessionStoreAll,
   sessionStoreGet,
+  getSessionData,
   cleanupSession,
   COOKIE_PREFIX,
 };

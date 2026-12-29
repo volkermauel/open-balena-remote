@@ -151,6 +151,32 @@ test('cleanupSession on unknown session does not throw', async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Unit tests: getSessionData header parsing (websocket session resolution)
+// ---------------------------------------------------------------------------
+test('getSessionData returns null (never throws) when the Cookie header is missing', async () => {
+  // old code decoded rawHeaders[0] — a header NAME — when no Cookie header existed;
+  // a crafted name with malformed percent-encoding threw URIError
+  const rawHeaders = ['X%ZZ', '1', 'Host', '127.0.0.1:10000', 'Upgrade', 'websocket'];
+  assert.equal(await app.getSessionData(rawHeaders), null);
+});
+
+test('getSessionData returns null (never throws) on malformed percent-encoding in the Cookie value', async () => {
+  const rawHeaders = ['Host', '127.0.0.1:10000', 'Cookie', 'remote.10000=%ZZ'];
+  assert.equal(await app.getSessionData(rawHeaders), null);
+});
+
+test('getSessionData returns null (never throws) on empty rawHeaders', async () => {
+  assert.equal(await app.getSessionData([]), null);
+});
+
+test('getSessionData returns null when the Host header is missing or has no value', async () => {
+  // missing entirely
+  assert.equal(await app.getSessionData(['Cookie', 'remote.10000=abc', 'Upgrade', 'websocket']), null);
+  // present as a bare name with no value — old code read host = undefined and threw on host.includes()
+  assert.equal(await app.getSessionData(['Cookie', 'remote.10000=abc', 'Host']), null);
+});
+
+// ---------------------------------------------------------------------------
 // HTTP integration tests (child server + stubbed balena CLI)
 // ---------------------------------------------------------------------------
 let server;
